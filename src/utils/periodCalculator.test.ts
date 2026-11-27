@@ -458,6 +458,169 @@ describe('Budget Period Calculator (periodCalculator.ts)', () => {
         expect(summary!.spentToday).toBe(20);
         expect(summary!.remainingToday).toBe(-10);
         expect(summary!.cycleRemaining).toBe(230); // 280 - 20 (Feb 1) - 30 (Feb 10)
+        expect(summary!.unusedBudget).toBeUndefined();
+      });
+    });
+
+    describe('separate mode (fixed daily allowance + unused budget)', () => {
+      const weekWindow = calculatePeriodWindow(
+        weeklySettings,
+        new Date(2026, 9, 14, 10, 0, 0),
+        0,
+      ); // Mon Oct 12 -> Mon Oct 19, 7 days
+
+      it('keeps daily allowance fixed across all days in computeDailyAllowances', () => {
+        const expenses = [
+          makeExpense(35, new Date(2026, 9, 12, 9, 0, 0)), // day 1 overspend
+          makeExpense(2, new Date(2026, 9, 13, 9, 0, 0)), // day 2 underspend
+        ];
+        const allowances = computeDailyAllowances(70, weekWindow, expenses, {
+          mode: 'separate',
+        });
+
+        expect(Array.from(allowances.values())).toEqual([10, 10, 10, 10, 10, 10, 10]);
+      });
+
+      it('starts with 0 unused budget on day 1 and does not add today surplus until tomorrow', () => {
+        const expenses = [makeExpense(4, new Date(2026, 9, 12, 9, 0, 0))];
+        const day1 = getDailyAllowanceSummary(
+          70,
+          weekWindow,
+          expenses,
+          new Date(2026, 9, 12, 18, 0, 0),
+          { mode: 'separate' },
+        );
+
+        expect(day1!.allowance).toBe(10);
+        expect(day1!.remainingToday).toBe(6);
+        expect(day1!.unusedBudget).toEqual({
+          availableFromPriorDays: 0,
+          usedToday: 0,
+          remaining: 0,
+          overspentBy: 0,
+        });
+
+        // Day 2 sees Day 1's $6 leftover; spending $3 today leaves unused budget untouched at $6.
+        const day2 = getDailyAllowanceSummary(
+          70,
+          weekWindow,
+          [...expenses, makeExpense(3, new Date(2026, 9, 13, 9, 0, 0))],
+          new Date(2026, 9, 13, 18, 0, 0),
+          { mode: 'separate' },
+        );
+        expect(day2!.allowance).toBe(10);
+        expect(day2!.remainingToday).toBe(7);
+        expect(day2!.unusedBudget).toEqual({
+          availableFromPriorDays: 6,
+          usedToday: 0,
+          remaining: 6,
+          overspentBy: 0,
+        });
+      });
+
+      it('reduces unused budget when today overspends daily allowance', () => {
+        const expenses = [
+          makeExpense(4, new Date(2026, 9, 12, 9, 0, 0)), // Day 1: $6 left
+          makeExpense(14, new Date(2026, 9, 13, 9, 0, 0)), // Day 2: overspends $10 by $4
+        ];
+        const day2 = getDailyAllowanceSummary(
+          70,
+          weekWindow,
+          expenses,
+          new Date(2026, 9, 13, 18, 0, 0),
+          { mode: 'separate' },
+        );
+
+        expect(day2!.allowance).toBe(10);
+        expect(day2!.remainingToday).toBe(-4);
+        expect(day2!.unusedBudget).toEqual({
+          availableFromPriorDays: 6,
+          usedToday: 4,
+          remaining: 2,
+          overspentBy: 0,
+        });
+      });
+
+      it('clamps unused budget at 0 and reports overspentBy when today exceeds the pool', () => {
+        const expenses = [
+          makeExpense(4, new Date(2026, 9, 12, 9, 0, 0)), // Day 1: $6 left
+          makeExpense(19, new Date(2026, 9, 13, 9, 0, 0)), // Day 2: overspends $10 by $9
+        ];
+        const day2 = getDailyAllowanceSummary(
+          70,
+          weekWindow,
+          expenses,
+          new Date(2026, 9, 13, 18, 0, 0),
+          { mode: 'separate' },
+        );
+
+        expect(day2!.unusedBudget).toEqual({
+          availableFromPriorDays: 6,
+          usedToday: 6,
+          remaining: 0,
+          overspentBy: 3,
+        });
+      });
+
+      it('offsets prior-day overspends before accumulating new unused budget', () => {
+        const expenses = [
+          makeExpense(15, new Date(2026, 9, 12, 9, 0, 0)), // Day 1: -$5
+          makeExpense(2, new Date(2026, 9, 13, 9, 0, 0)), // Day 2: +$8 -> net +$3 for Day 3
+        ];
+        const day2 = getDailyAllowanceSummary(
+          70,
+          weekWindow,
+          expenses,
+          new Date(2026, 9, 13, 18, 0, 0),
+          { mode: 'separate' },
+        );
+        expect(day2!.unusedBudget!.availableFromPriorDays).toBe(0);
+
+        const day3 = getDailyAllowanceSummary(
+          70,
+          weekWindow,
+          expenses,
+          new Date(2026, 9, 14, 18, 0, 0),
+          { mode: 'separate' },
+        );
+        expect(day3!.unusedBudget).toEqual({
+          availableFromPriorDays: 3,
+          usedToday: 0,
+          remaining: 3,
+          overspentBy: 0,
+        });
+      });
+
+      it('deducts pre-start spending from fixed daily allowance for dated one-offs', () => {
+        const oneOffWindow = calculatePeriodWindow(
+          {
+            cadence: 'monthly',
+            periodStartDay: 1,
+            kind: 'oneOff',
+            startDate: '2026-12-20',
+            endDate: '2026-12-24', // 5 days
+          },
+          new Date(2026, 11, 21, 12, 0, 0),
+        );
+        const expenses = [
+          makeExpense(25, new Date(2026, 11, 10, 9, 0, 0)), // pre-booked before start
+          makeExpense(5, new Date(2026, 11, 20, 9, 0, 0)), // Day 1: (100 - 25)/5 = 15 allowance, 10 left
+        ];
+        const day2 = getDailyAllowanceSummary(
+          100,
+          oneOffWindow,
+          expenses,
+          new Date(2026, 11, 21, 12, 0, 0),
+          { countEarlierSpending: true, mode: 'separate' },
+        );
+
+        expect(day2!.allowance).toBe(15);
+        expect(day2!.unusedBudget).toEqual({
+          availableFromPriorDays: 10,
+          usedToday: 0,
+          remaining: 10,
+          overspentBy: 0,
+        });
       });
     });
   });

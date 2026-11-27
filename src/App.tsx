@@ -202,18 +202,21 @@ export function App() {
     [expenses],
   );
 
-  // Rolling daily allowance (weekly/monthly budgets with dailyTracking enabled; dated one-offs)
+  // Daily allowance (weekly/monthly budgets with dailyTracking enabled; dated one-offs)
   const isOneOff = isOneOffBudget(activeBudget);
   const showDailyAllowance =
     activeBudget.dailyTracking === true &&
     (isOneOff ? hasDateRange(activeBudget) : activeBudget.cadence !== 'daily');
   const countEarlierSpending = isOneOff;
+  const dailyTrackingMode =
+    activeBudget.dailyTrackingMode === 'separate' ? 'separate' : 'rollover';
 
   const dailyAllowances = useMemo(
     () =>
       showDailyAllowance
         ? computeDailyAllowances(activeBudget.amount, periodWindow, expenses, {
             countEarlierSpending,
+            mode: dailyTrackingMode,
           })
         : null,
     [
@@ -222,6 +225,7 @@ export function App() {
       periodWindow,
       expenses,
       countEarlierSpending,
+      dailyTrackingMode,
     ],
   );
 
@@ -230,6 +234,7 @@ export function App() {
       showDailyAllowance && periodOffset === 0
         ? getDailyAllowanceSummary(activeBudget.amount, periodWindow, expenses, new Date(), {
             countEarlierSpending,
+            mode: dailyTrackingMode,
           })
         : null,
     [
@@ -239,6 +244,7 @@ export function App() {
       periodWindow,
       expenses,
       countEarlierSpending,
+      dailyTrackingMode,
     ],
   );
 

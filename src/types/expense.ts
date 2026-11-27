@@ -29,6 +29,13 @@ export type BudgetKind = 'recurring' | 'oneOff';
 export type PeriodConfig = Pick<UserSettings, 'cadence' | 'periodStartDay'> &
   Pick<BudgetInput, 'kind' | 'startDate' | 'endDate'>;
 
+/**
+ * How a daily-tracking budget handles leftover or overspent amounts from prior days:
+ * - 'rollover': spreads remaining budget evenly across the remaining days in the cycle (default)
+ * - 'separate': keeps the daily allowance fixed and tracks prior leftovers in an Unused Budget bar
+ */
+export type DailyTrackingMode = 'rollover' | 'separate';
+
 /** Editable fields of a budget, as entered in the budget editor. */
 export interface BudgetInput {
   /** Absent on budgets created before one-off budgets existed: treat as 'recurring'. Locked after creation. */
@@ -47,11 +54,13 @@ export interface BudgetInput {
   periodStartDay: number;
   currency: string;
   /**
-   * Weekly/monthly only: show a rolling daily allowance,
-   * (amount − spent before the day) ÷ days left in the cycle including that day.
+   * Weekly/monthly only: show a daily allowance,
+   * either rolling across remaining days or fixed with a separate Unused Budget bar.
    * Absent/false on budgets created before the feature. Ignored for daily cadence.
    */
   dailyTracking?: boolean;
+  /** How daily tracking handles unspent/overspent amounts. Absent defaults to 'rollover'. */
+  dailyTrackingMode?: DailyTrackingMode;
   /** Push reminders to log expenses. Absent on budgets created before the feature. */
   reminders?: BudgetReminders;
 }

@@ -31,6 +31,7 @@ function budget(
     currency: 'SGD',
     kind: 'recurring',
     dailyTracking: false,
+    dailyTrackingMode: 'rollover',
     reminders: {
       enabled: true,
       times: ['13:00', '20:00'],
@@ -437,6 +438,38 @@ describe('buildMessageFromSums', () => {
     );
     expect(message.body).toBe(
       `You have ${formatCurrency(2, 'SGD')} remaining in your budget today. Anything to log?`,
+    );
+  });
+
+  it('uses the fixed daily allowance when dailyTrackingMode is separate', () => {
+    const parsed = parseBudgetForReminder({
+      name: 'Groceries',
+      amount: 70,
+      cadence: 'weekly',
+      periodStartDay: 1,
+      currency: 'SGD',
+      dailyTracking: true,
+      dailyTrackingMode: 'separate',
+      reminders: {
+        enabled: true,
+        times: ['13:00'],
+        timeZone: SINGAPORE,
+      },
+      nextReminderAt: NOW,
+    });
+    expect(parsed?.dailyTrackingMode).toBe('separate');
+    if (!parsed) throw new Error('expected parsed budget');
+
+    const plan = planBudgetReminder(parsed, NOW);
+    // 70 / 7 = 10 fixed daily allowance regardless of prior-day underspend; 10 - 3 = 7 left today.
+    const message = buildMessageFromSums(
+      parsed,
+      plan.ranges,
+      { spentBefore: 5, spentToday: 3 },
+      NOW,
+    );
+    expect(message.body).toBe(
+      `You have ${formatCurrency(7, 'SGD')} remaining in your budget today. Anything to log?`,
     );
   });
 

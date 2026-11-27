@@ -10,7 +10,7 @@ import {
   Flag,
 } from 'lucide-react';
 import { PeriodWindow } from '../types/expense';
-import { formatCurrency } from '../utils/periodCalculator';
+import { DailyAllowanceSummary, formatCurrency } from '../utils/periodCalculator';
 import { SPRING_CRITICALLY_DAMPED, SPRING_MOMENTUM } from '../lib/motion';
 
 interface BudgetCardProps {
@@ -19,12 +19,8 @@ interface BudgetCardProps {
   currency: string;
   period: PeriodWindow;
   periodOffset: number;
-  /** Rolling daily allowance summary for the current day (weekly/monthly daily tracking). */
-  todayAllowance?: {
-    allowance: number;
-    spentToday: number;
-    remainingToday: number;
-  } | null;
+  /** Daily allowance summary for the current day (weekly/monthly daily tracking). */
+  todayAllowance?: DailyAllowanceSummary | null;
   /** Dated one-off with daily tracking that hasn't started: day one's planned allowance. */
   upcomingAllowance?: {
     perDay: number;
@@ -93,6 +89,35 @@ export const BudgetCard: React.FC<BudgetCardProps> = ({
   const todayBarColorClass = isOverTodayAllowance
     ? 'bg-[#FF3B30] dark:bg-[#FF453A]'
     : isTodayWarning
+      ? 'bg-[#FF9500] dark:bg-[#FF9F0A]'
+      : 'bg-[#34C759] dark:bg-[#30D158]';
+
+  const unusedBudget = todayAllowance?.unusedBudget;
+  const hasPriorUnused =
+    unusedBudget != null && unusedBudget.availableFromPriorDays > 0.004;
+  const isUnusedDepletedOver =
+    unusedBudget != null && unusedBudget.overspentBy > 0.004;
+  const isUnusedWarning =
+    unusedBudget != null &&
+    hasPriorUnused &&
+    !isUnusedDepletedOver &&
+    unusedBudget.remaining / unusedBudget.availableFromPriorDays < 0.15;
+  const unusedConsumedTotal = unusedBudget
+    ? unusedBudget.usedToday + unusedBudget.overspentBy
+    : 0;
+  const unusedBarPercentage =
+    !unusedBudget || !hasPriorUnused
+      ? 0
+      : Math.min(
+          100,
+          Math.max(
+            0,
+            (unusedConsumedTotal / unusedBudget.availableFromPriorDays) * 100,
+          ),
+        );
+  const unusedBarColorClass = isUnusedDepletedOver
+    ? 'bg-[#FF3B30] dark:bg-[#FF453A]'
+    : isUnusedWarning || (hasPriorUnused && unusedBudget && unusedBudget.remaining <= 0.004)
       ? 'bg-[#FF9500] dark:bg-[#FF9F0A]'
       : 'bg-[#34C759] dark:bg-[#30D158]';
 
@@ -366,6 +391,72 @@ export const BudgetCard: React.FC<BudgetCardProps> = ({
                   }
                 />
               </div>
+
+              {unusedBudget && (
+                <div className="mt-3 pt-3 border-t border-black/[0.055] dark:border-white/[0.08]">
+                  <div className="flex items-end justify-between gap-3">
+                    <div className="min-w-0">
+                      <div className="text-[11px] font-medium uppercase tracking-[0.05em] text-neutral-400 dark:text-neutral-500">
+                        Unused Budget
+                      </div>
+                      <div
+                        className={`text-[16px] font-semibold tabular-nums tracking-tight mt-0.5 ${
+                          isUnusedDepletedOver
+                            ? 'text-[#FF3B30] dark:text-[#FF453A]'
+                            : !hasPriorUnused
+                              ? 'text-neutral-500 dark:text-neutral-400'
+                              : 'text-neutral-800 dark:text-neutral-100'
+                        }`}
+                      >
+                        {formatCurrency(unusedBudget.remaining, currency)}
+                      </div>
+                    </div>
+                    <div className="text-right text-[12px] font-medium tabular-nums text-neutral-400 dark:text-neutral-500 pb-0.5">
+                      {hasPriorUnused
+                        ? `of ${formatCurrency(unusedBudget.availableFromPriorDays, currency)} from prior days`
+                        : 'from prior days'}
+                    </div>
+                  </div>
+                  <div
+                    role="progressbar"
+                    aria-valuenow={Math.round(unusedBarPercentage)}
+                    aria-valuemin={0}
+                    aria-valuemax={100}
+                    aria-label="Unused budget usage percentage"
+                    className="mt-2 h-2 w-full rounded-full bg-black/[0.06] dark:bg-white/[0.08] overflow-hidden p-0.5"
+                  >
+                    <motion.div
+                      initial={false}
+                      animate={{ width: `${unusedBarPercentage}%` }}
+                      transition={SPRING_MOMENTUM}
+                      className={`h-full rounded-full ${unusedBarColorClass}`}
+                    />
+                  </div>
+                  <div className="mt-1.5">
+                    {hasPriorUnused ? (
+                      <PercentRow
+                        percent={usagePercent(
+                          unusedConsumedTotal,
+                          unusedBudget.availableFromPriorDays,
+                        )}
+                        isOver={isUnusedDepletedOver}
+                        colorClass={
+                          isUnusedDepletedOver
+                            ? 'text-[#FF3B30] dark:text-[#FF453A]'
+                            : isUnusedWarning || unusedBudget.remaining <= 0.004
+                              ? 'text-[#FF9500] dark:text-[#FF9F0A]'
+                              : 'text-neutral-600 dark:text-neutral-300'
+                        }
+                      />
+                    ) : (
+                      <div className="flex items-center justify-between text-[12px] font-medium tabular-nums text-neutral-400 dark:text-neutral-500">
+                        <span>0% used</span>
+                        <span>None from prior days</span>
+                      </div>
+                    )}
+                  </div>
+                </div>
+              )}
             </div>
           )}
         </div>

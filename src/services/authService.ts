@@ -190,6 +190,11 @@ function budgetDocFields(budget: BudgetDocLike, now: number) {
         : DEFAULT_USER_SETTINGS.periodStartDay,
     currency: normalizeCurrency(budget.currency),
     dailyTracking: budget.dailyTracking === true,
+    ...(budget.dailyTracking === true &&
+    (budget.dailyTrackingMode === 'rollover' ||
+      budget.dailyTrackingMode === 'separate')
+      ? { dailyTrackingMode: budget.dailyTrackingMode }
+      : {}),
     sortOrder: typeof budget.sortOrder === 'number' ? budget.sortOrder : 0,
     createdAt,
     updatedAt: normalizeTime(budget.updatedAt, createdAt),

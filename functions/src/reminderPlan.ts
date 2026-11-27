@@ -10,6 +10,7 @@ import type {
   BudgetCadence,
   BudgetKind,
   BudgetReminders,
+  DailyTrackingMode,
   ExpenseItem,
 } from '../../src/types/expense';
 import {
@@ -36,6 +37,7 @@ export interface ParsedBudgetForReminder {
   startDate?: string;
   endDate?: string;
   dailyTracking: boolean;
+  dailyTrackingMode: DailyTrackingMode;
   reminders: BudgetReminders;
   nextReminderAt: number;
 }
@@ -199,6 +201,8 @@ export function parseBudgetForReminder(
     kind,
     ...(startDate && endDate ? { startDate, endDate } : {}),
     dailyTracking: data.dailyTracking === true,
+    dailyTrackingMode:
+      data.dailyTrackingMode === 'separate' ? 'separate' : 'rollover',
     reminders: {
       enabled: true,
       times,
@@ -375,7 +379,10 @@ export function buildMessageFromSums(
         window,
         expenses,
         new Date(nowMs),
-        datedOneOff ? { countEarlierSpending: true } : undefined,
+        {
+          mode: budget.dailyTrackingMode,
+          ...(datedOneOff ? { countEarlierSpending: true } : {}),
+        },
       );
     });
 

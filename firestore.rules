@@ -28,6 +28,7 @@ rules_version = '2';
 //   - periodStartDay: int (required, 0 <= periodStartDay <= 31) - Cycle cutoff hour/day/date
 //   - currency: string (required, size == 3) - 3-letter ISO currency code
 //   - dailyTracking: bool (optional) - Show a rolling daily allowance (weekly/monthly only)
+//   - dailyTrackingMode: string (optional, enum: 'rollover' | 'separate', missing = 'rollover') - How daily allowance handles unspent/overspent amounts
 //   - reminders: map (optional) - Push reminder settings:
 //       - enabled: bool - Whether reminders are currently sent
 //       - times: list (<= 4 entries) - Local wall-clock "HH:mm" times, sorted and unique
@@ -127,7 +128,7 @@ service cloud.firestore {
     }
 
     function isValidBudget(data) {
-      return hasOnlyAllowedFields(['kind', 'startDate', 'endDate', 'name', 'amount', 'cadence', 'periodStartDay', 'currency', 'dailyTracking', 'reminders', 'nextReminderAt', 'sortOrder', 'createdAt', 'updatedAt']) &&
+      return hasOnlyAllowedFields(['kind', 'startDate', 'endDate', 'name', 'amount', 'cadence', 'periodStartDay', 'currency', 'dailyTracking', 'dailyTrackingMode', 'reminders', 'nextReminderAt', 'sortOrder', 'createdAt', 'updatedAt']) &&
              hasRequiredFields(['name', 'amount', 'cadence', 'periodStartDay', 'currency', 'sortOrder', 'createdAt']) &&
              validStringLength('name', 1, 40) &&
              isValidNumberInRange(data.amount, 0, 100000000) &&
@@ -140,6 +141,7 @@ service cloud.firestore {
              (!('kind' in data) || (data.kind is string && data.kind in ['recurring', 'oneOff'])) &&
              isValidBudgetDates(data) &&
              (!('dailyTracking' in data) || data.dailyTracking is bool) &&
+             (!('dailyTrackingMode' in data) || (data.dailyTrackingMode is string && data.dailyTrackingMode in ['rollover', 'separate'])) &&
              (!('reminders' in data) || isValidReminders(data.reminders)) &&
              (!('nextReminderAt' in data) || ((data.nextReminderAt is int || data.nextReminderAt is float) && data.nextReminderAt >= 0)) &&
              data.sortOrder is int &&

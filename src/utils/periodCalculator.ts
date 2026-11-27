@@ -1,4 +1,5 @@
 import {
+  DailyTrackingMode,
   DayExpenseGroup,
   ExpenseItem,
   hasDateRange,
@@ -478,34 +479,45 @@ export function getCycleDayCount(window: PeriodWindow): number {
   return Math.max(1, daySpan);
 }
 
-/**
- * Computes the rolling daily allowance for every calendar day of a period window.
- *
- * For a day D: `max(0, amount - spentBefore(D)) / daysLeft(D)`, where
- * `spentBefore(D)` is the total spent in the window before local midnight of D
- * (spending on D itself does not reduce D's allowance) and `daysLeft(D)` counts D
- * and every later day of the window. Values are rounded to cents.
- *
- * Expenses outside `[start, end)` are ignored. Runs in O(days + expenses).
- * Negative or non-finite amounts are treated as 0.
- *
- * With `countEarlierSpending`, expenses timestamped before `window.start` count as
- * already spent on day 1 (e.g. pre-booked flights for a dated one-off budget).
- */
-export function computeDailyAllowances(
-  amount: number,
+export interface DailyAllowanceOptions {
+  countEarlierSpending?: boolean;
+  mode?: DailyTrackingMode;
+}
+
+export interface UnusedBudgetSummary {
+  /** Leftover accumulated from prior days in the window (>= 0), before today's spending. */
+  availableFromPriorDays: number;
+  /** Portion of prior unused budget consumed by today's overspending (>= 0). */
+  usedToday: number;
+  /** Remaining unused budget after today's overspending (>= 0). */
+  remaining: number;
+  /** Amount by which today's overspend exceeds both today's allowance and prior unused budget (>= 0). */
+  overspentBy: number;
+}
+
+export interface DailyAllowanceSummary {
+  allowance: number;
+  spentToday: number;
+  remainingToday: number;
+  cycleRemaining: number;
+  unusedBudget?: UnusedBudgetSummary;
+}
+
+function bucketWindowExpenses(
   window: PeriodWindow,
   expenses: ExpenseItem[],
-  options?: { countEarlierSpending?: boolean },
-): Map<string, number> {
-  const safeAmount = sanitizeBudgetAmount(amount);
-  const dayCount = getCycleDayCount(window);
+  countEarlierSpending: boolean,
+): {
+  spentByDayKey: Map<string, number>;
+  spentBeforeStart: number;
+  spentInWindow: number;
+} {
   const startTime = window.start.getTime();
   const endTime = window.end.getTime();
-  const countEarlierSpending = options?.countEarlierSpending === true;
-
   const spentByDayKey = new Map<string, number>();
   let spentBeforeStart = 0;
+  let spentInWindow = 0;
+
   for (const expense of expenses) {
     if (!Number.isFinite(expense.timestamp) || !Number.isFinite(expense.amount)) {
       continue;
@@ -514,19 +526,69 @@ export function computeDailyAllowances(
       continue;
     }
     if (expense.timestamp < startTime) {
-      if (countEarlierSpending) spentBeforeStart += expense.amount;
+      if (countEarlierSpending) {
+        spentBeforeStart += expense.amount;
+        spentInWindow += expense.amount;
+      }
       continue;
     }
+    spentInWindow += expense.amount;
     const key = toLocalDateKey(new Date(expense.timestamp));
     spentByDayKey.set(key, (spentByDayKey.get(key) ?? 0) + expense.amount);
   }
+
+  return { spentByDayKey, spentBeforeStart, spentInWindow };
+}
+
+/**
+ * Computes the daily allowance for every calendar day of a period window.
+ *
+ * - `'rollover'` (default): `max(0, amount - spentBefore(D)) / daysLeft(D)`, where
+ *   `spentBefore(D)` is the total spent in the window before local midnight of D
+ *   (spending on D itself does not reduce D's allowance) and `daysLeft(D)` counts D
+ *   and every later day of the window.
+ * - `'separate'`: a fixed `max(0, amount - spentBeforeStart) / dayCount` for every
+ *   day in the window; leftovers from prior days are tracked separately via
+ *   {@link getDailyAllowanceSummary}.
+ *
+ * Values are rounded to cents. Expenses outside `[start, end)` are ignored.
+ * Runs in O(days + expenses). Negative or non-finite amounts are treated as 0.
+ *
+ * With `countEarlierSpending`, expenses timestamped before `window.start` count as
+ * already spent before day 1 (e.g. pre-booked flights for a dated one-off budget).
+ */
+export function computeDailyAllowances(
+  amount: number,
+  window: PeriodWindow,
+  expenses: ExpenseItem[],
+  options?: DailyAllowanceOptions,
+): Map<string, number> {
+  const safeAmount = sanitizeBudgetAmount(amount);
+  const dayCount = getCycleDayCount(window);
+  const countEarlierSpending = options?.countEarlierSpending === true;
+  const mode: DailyTrackingMode = options?.mode === 'separate' ? 'separate' : 'rollover';
+
+  const { spentByDayKey, spentBeforeStart } = bucketWindowExpenses(
+    window,
+    expenses,
+    countEarlierSpending,
+  );
 
   const allowances = new Map<string, number>();
   const startYear = window.start.getFullYear();
   const startMonth = window.start.getMonth();
   const startDate = window.start.getDate();
-  let spentBefore = spentBeforeStart;
 
+  if (mode === 'separate') {
+    const fixedAllowance = roundToCents(Math.max(0, safeAmount - spentBeforeStart) / dayCount);
+    for (let i = 0; i < dayCount; i += 1) {
+      const key = toLocalDateKey(new Date(startYear, startMonth, startDate + i));
+      allowances.set(key, fixedAllowance);
+    }
+    return allowances;
+  }
+
+  let spentBefore = spentBeforeStart;
   for (let i = 0; i < dayCount; i += 1) {
     const day = new Date(startYear, startMonth, startDate + i);
     const key = toLocalDateKey(day);
@@ -539,11 +601,13 @@ export function computeDailyAllowances(
 }
 
 /**
- * Summarizes the rolling daily allowance for `now`.
+ * Summarizes the daily allowance for `now`.
  *
  * Returns `null` when `now` falls outside `[start, end)`. Otherwise reports today's
  * allowance (from {@link computeDailyAllowances}), today's spending, what is left of
  * today's allowance (may be negative), and what is left of the whole cycle (may be negative).
+ * When `options.mode === 'separate'`, also includes `unusedBudget` tracking leftover
+ * budget from prior days reduced by any overspending today.
  *
  * `options.countEarlierSpending` mirrors {@link computeDailyAllowances}: spending before
  * `window.start` also reduces `cycleRemaining`.
@@ -553,13 +617,8 @@ export function getDailyAllowanceSummary(
   window: PeriodWindow,
   expenses: ExpenseItem[],
   now: Date = new Date(),
-  options?: { countEarlierSpending?: boolean },
-): {
-  allowance: number;
-  spentToday: number;
-  remainingToday: number;
-  cycleRemaining: number;
-} | null {
+  options?: DailyAllowanceOptions,
+): DailyAllowanceSummary | null {
   const nowTime = now.getTime();
   const startTime = window.start.getTime();
   const endTime = window.end.getTime();
@@ -569,28 +628,60 @@ export function getDailyAllowanceSummary(
   }
 
   const safeAmount = sanitizeBudgetAmount(amount);
+  const mode: DailyTrackingMode = options?.mode === 'separate' ? 'separate' : 'rollover';
   const allowances = computeDailyAllowances(amount, window, expenses, options);
   const todayKey = toLocalDateKey(now);
   const allowance = allowances.get(todayKey) ?? 0;
   const countEarlierSpending = options?.countEarlierSpending === true;
 
-  let spentToday = 0;
-  let spentInWindow = 0;
-  for (const expense of expenses) {
-    if (!Number.isFinite(expense.timestamp) || !Number.isFinite(expense.amount)) {
-      continue;
+  const { spentByDayKey, spentBeforeStart, spentInWindow } = bucketWindowExpenses(
+    window,
+    expenses,
+    countEarlierSpending,
+  );
+  const spentToday = spentByDayKey.get(todayKey) ?? 0;
+
+  let unusedBudget: UnusedBudgetSummary | undefined;
+  if (mode === 'separate') {
+    const dayCount = getCycleDayCount(window);
+    const startYear = window.start.getFullYear();
+    const startMonth = window.start.getMonth();
+    const startDate = window.start.getDate();
+
+    let spentInPriorDays = 0;
+    let todayIndex = 0;
+    for (let i = 0; i < dayCount; i += 1) {
+      const key = toLocalDateKey(new Date(startYear, startMonth, startDate + i));
+      if (key === todayKey) {
+        todayIndex = i;
+        break;
+      }
+      spentInPriorDays += spentByDayKey.get(key) ?? 0;
     }
-    if (expense.timestamp >= endTime) {
-      continue;
-    }
-    if (expense.timestamp < startTime) {
-      if (countEarlierSpending) spentInWindow += expense.amount;
-      continue;
-    }
-    spentInWindow += expense.amount;
-    if (toLocalDateKey(new Date(expense.timestamp)) === todayKey) {
-      spentToday += expense.amount;
-    }
+
+    const effectiveAmount = Math.max(0, safeAmount - spentBeforeStart);
+    const allocatedBeforeToday = roundToCents((effectiveAmount * todayIndex) / dayCount);
+    const availableFromPriorDays = Math.max(
+      0,
+      roundToCents(allocatedBeforeToday - spentInPriorDays),
+    );
+    const overspendToday = Math.max(0, roundToCents(spentToday - allowance));
+    const usedToday = roundToCents(Math.min(availableFromPriorDays, overspendToday));
+    const remaining = Math.max(
+      0,
+      roundToCents(availableFromPriorDays - overspendToday),
+    );
+    const overspentBy = Math.max(
+      0,
+      roundToCents(overspendToday - availableFromPriorDays),
+    );
+
+    unusedBudget = {
+      availableFromPriorDays,
+      usedToday,
+      remaining,
+      overspentBy,
+    };
   }
 
   return {
@@ -598,6 +689,7 @@ export function getDailyAllowanceSummary(
     spentToday: roundToCents(spentToday),
     remainingToday: roundToCents(allowance - spentToday),
     cycleRemaining: roundToCents(safeAmount - spentInWindow),
+    ...(unusedBudget ? { unusedBudget } : {}),
   };
 }
 

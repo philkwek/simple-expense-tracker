@@ -26,6 +26,7 @@ import {
   BudgetInput,
   BudgetKind,
   BUDGET_NAME_MAX_LENGTH,
+  DailyTrackingMode,
   DEFAULT_USER_SETTINGS,
   QUICK_PICK_CURRENCY_CODES,
   REMINDER_MAX_TIMES,
@@ -90,6 +91,14 @@ const WEEKDAYS = [
 ];
 
 const CADENCE_OPTIONS: readonly BudgetCadence[] = ['daily', 'weekly', 'monthly'];
+const DAILY_TRACKING_MODE_OPTIONS: readonly DailyTrackingMode[] = [
+  'rollover',
+  'separate',
+];
+const DAILY_TRACKING_MODE_LABELS: Record<DailyTrackingMode, string> = {
+  rollover: 'Roll over',
+  separate: 'Unused budget',
+};
 const KIND_OPTIONS: readonly BudgetKind[] = ['recurring', 'oneOff'];
 const KIND_LABELS: Record<BudgetKind, string> = {
   recurring: 'Recurring',
@@ -110,6 +119,7 @@ interface FormSnapshot {
   periodStartDay: number;
   currency: string;
   dailyTracking: boolean;
+  dailyTrackingMode: DailyTrackingMode;
   remindersEnabled: boolean;
   reminderTimes: string[];
 }
@@ -189,6 +199,8 @@ export const BudgetEditorModal: React.FC<BudgetEditorModalProps> = ({
   );
   const [isMoreCurrenciesOpen, setIsMoreCurrenciesOpen] = useState(false);
   const [dailyTracking, setDailyTracking] = useState(false);
+  const [dailyTrackingMode, setDailyTrackingMode] =
+    useState<DailyTrackingMode>('rollover');
   const [isSaving, setIsSaving] = useState(false);
 
   const [remindersEnabled, setRemindersEnabled] = useState(false);
@@ -316,6 +328,11 @@ export const BudgetEditorModal: React.FC<BudgetEditorModalProps> = ({
     const initialDailyTracking =
       mode === 'edit' && budget ? budget.dailyTracking === true : false;
     setDailyTracking(initialDailyTracking);
+    const initialDailyTrackingMode: DailyTrackingMode =
+      mode === 'edit' && budget?.dailyTrackingMode === 'separate'
+        ? 'separate'
+        : 'rollover';
+    setDailyTrackingMode(initialDailyTrackingMode);
     const initialReminders =
       mode === 'edit' && budget ? budget.reminders : undefined;
     const normalizedInitialTimes = initialReminders
@@ -342,6 +359,7 @@ export const BudgetEditorModal: React.FC<BudgetEditorModalProps> = ({
         periodStartDay: initialPeriodStartDay,
         currency: initialCurrency,
         dailyTracking: initialDailyTracking,
+        dailyTrackingMode: initialDailyTrackingMode,
         remindersEnabled: initialRemindersEnabled,
         reminderTimes: initialReminderTimes,
       }),
@@ -420,6 +438,7 @@ export const BudgetEditorModal: React.FC<BudgetEditorModalProps> = ({
       periodStartDay,
       currency,
       dailyTracking,
+      dailyTrackingMode,
       remindersEnabled,
       reminderTimes,
     }) !== initialSnapshot;
@@ -669,6 +688,7 @@ export const BudgetEditorModal: React.FC<BudgetEditorModalProps> = ({
         periodStartDay,
         currency,
         dailyTracking: isUndatedOneOff ? false : dailyTracking,
+        ...(dailyTracking && !isUndatedOneOff ? { dailyTrackingMode } : {}),
         ...(reminders ? { reminders } : {}),
       });
       onClose();
@@ -1315,13 +1335,75 @@ export const BudgetEditorModal: React.FC<BudgetEditorModalProps> = ({
                     </div>
                     <p className="mt-1 text-[13px] text-neutral-500 dark:text-neutral-400">
                       {dailyTracking
-                        ? `Starts at ≈ ${dailyTrackingPerDay}/day, adjusts as you spend.`
+                        ? dailyTrackingMode === 'separate'
+                          ? `Fixed at ≈ ${dailyTrackingPerDay}/day; prior leftovers collect in Unused Budget.`
+                          : `Starts at ≈ ${dailyTrackingPerDay}/day, adjusts as you spend.`
                         : isOneOffKind
                           ? `Spread across ${allowanceDayCount} ${
                               allowanceDayCount === 1 ? 'day' : 'days'
                             }, adjusting as you spend.`
                           : "Splits what's left of the budget across the remaining days in the cycle."}
                     </p>
+
+                    <AnimatePresence initial={false}>
+                      {dailyTracking && (
+                        <motion.div
+                          key="daily-tracking-mode"
+                          initial={{ opacity: 0, y: prefersReducedMotion ? 0 : -6 }}
+                          animate={{ opacity: 1, y: 0 }}
+                          exit={{
+                            opacity: 0,
+                            y: prefersReducedMotion ? 0 : -6,
+                            transition: { duration: 0.1, ease: 'easeIn' },
+                          }}
+                          transition={springTransition}
+                          className="mt-3 space-y-1.5"
+                        >
+                          <div
+                            role="group"
+                            aria-label="Unused daily allowance handling"
+                            className="grid grid-cols-2 p-1 rounded-2xl bg-black/[0.05] dark:bg-white/[0.07] relative"
+                          >
+                            <motion.div
+                              aria-hidden="true"
+                              initial={false}
+                              animate={{
+                                x: `${
+                                  DAILY_TRACKING_MODE_OPTIONS.indexOf(
+                                    dailyTrackingMode,
+                                  ) * 100
+                                }%`,
+                              }}
+                              transition={springTransition}
+                              className="absolute top-1 bottom-1 left-1 w-[calc((100%-0.5rem)/2)] rounded-xl bg-white dark:bg-neutral-600 shadow-sm dark:shadow-none dark:ring-1 dark:ring-white/10"
+                            />
+                            {DAILY_TRACKING_MODE_OPTIONS.map((option) => {
+                              const isActive = dailyTrackingMode === option;
+                              return (
+                                <button
+                                  key={option}
+                                  type="button"
+                                  onClick={() => setDailyTrackingMode(option)}
+                                  aria-pressed={isActive}
+                                  className={`pressable relative z-10 py-2 text-[13px] font-semibold rounded-xl transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#007AFF]/40 ${
+                                    isActive
+                                      ? 'text-neutral-900 dark:text-white'
+                                      : 'text-neutral-500 dark:text-neutral-400'
+                                  }`}
+                                >
+                                  {DAILY_TRACKING_MODE_LABELS[option]}
+                                </button>
+                              );
+                            })}
+                          </div>
+                          <p className="text-[12px] text-neutral-400 dark:text-neutral-500">
+                            {dailyTrackingMode === 'separate'
+                              ? 'Overspending today draws from Unused Budget before eating into future days.'
+                              : 'Unspent or overspent amounts recalculate the allowance for remaining days.'}
+                          </p>
+                        </motion.div>
+                      )}
+                    </AnimatePresence>
                   </CollapsibleSection>
                 )}
               </AnimatePresence>

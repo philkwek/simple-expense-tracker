@@ -22,6 +22,7 @@ import {
   BudgetInput,
   BudgetKind,
   BudgetReminders,
+  DailyTrackingMode,
   DEFAULT_BUDGET_ID,
   DEFAULT_USER_SETTINGS,
   ExpenseItem,
@@ -119,6 +120,11 @@ export function normalizeBudgetInput(input: BudgetInput): BudgetInput {
         : [input.endDate, input.startDate];
   }
   const isUndatedOneOff = kind === 'oneOff' && !startDate;
+  const dailyTracking =
+    input.dailyTracking === true &&
+    (kind === 'oneOff' ? !isUndatedOneOff : cadence !== 'daily');
+  const dailyTrackingMode: DailyTrackingMode =
+    input.dailyTrackingMode === 'separate' ? 'separate' : 'rollover';
 
   const normalized: BudgetInput = {
     kind,
@@ -135,9 +141,8 @@ export function normalizeBudgetInput(input: BudgetInput): BudgetInput {
         ? input.currency
         : DEFAULT_USER_SETTINGS.currency,
     // Recurring: weekly/monthly only. One-off: needs dates to spread the amount over.
-    dailyTracking:
-      input.dailyTracking === true &&
-      (kind === 'oneOff' ? !isUndatedOneOff : cadence !== 'daily'),
+    dailyTracking,
+    ...(dailyTracking ? { dailyTrackingMode } : {}),
   };
 
   // Undated one-off budgets have no schedule to remind against.
@@ -198,6 +203,8 @@ function parseBudget(id: string, data: Record<string, unknown>): Budget {
       typeof data.periodStartDay === 'number' ? data.periodStartDay : 1,
     currency: typeof data.currency === 'string' ? data.currency : 'USD',
     dailyTracking: data.dailyTracking === true,
+    dailyTrackingMode:
+      data.dailyTrackingMode === 'separate' ? 'separate' : 'rollover',
     ...(reminders ? { reminders } : {}),
   });
   const budget: Budget = {
@@ -249,6 +256,12 @@ function budgetToDoc(budget: Budget) {
     periodStartDay: budget.periodStartDay,
     currency: budget.currency,
     dailyTracking: budget.dailyTracking === true,
+    ...(budget.dailyTracking === true
+      ? {
+          dailyTrackingMode:
+            budget.dailyTrackingMode === 'separate' ? 'separate' : 'rollover',
+        }
+      : {}),
     sortOrder: budget.sortOrder,
     createdAt: budget.createdAt,
     updatedAt: budget.updatedAt ?? Date.now(),
